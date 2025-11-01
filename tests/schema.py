@@ -1,7 +1,9 @@
 from django.db.models import Prefetch
+import django_filters
 import graphene
 from graphene import ConnectionField, relay
 from graphene_django.fields import DjangoConnectionField
+from graphene_django.filter import DjangoFilterConnectionField
 import graphene_django_optimizer as gql_optimizer
 from graphene_django_optimizer import OptimizedDjangoObjectType
 
@@ -149,7 +151,18 @@ class OtherItemType(OptimizedDjangoObjectType):
         fields = "__all__"
 
 
+class RelatedOneToManyItemFilter(django_filters.FilterSet):
+    class Meta:
+        model = RelatedOneToManyItem
+        fields = {"name": ["exact"]}
+
+
 class ItemType(BaseItemType):
+    filtered_otm_items = DjangoFilterConnectionField(
+        "tests.schema.RelatedOneToManyItemType",
+        filterset_class=RelatedOneToManyItemFilter,
+    )
+
     class Meta:
         model = Item
         fields = "__all__"
@@ -190,6 +203,7 @@ class RelatedOneToManyItemType(OptimizedDjangoObjectType):
     class Meta:
         model = RelatedOneToManyItem
         fields = "__all__"
+        interfaces = (graphene.relay.Node,)
 
 
 class UnrelatedModelType(OptimizedDjangoObjectType):

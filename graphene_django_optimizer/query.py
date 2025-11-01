@@ -44,6 +44,8 @@ class QueryOptimizer(object):
     Automatically optimize queries.
     """
 
+    CONNECTION_ARGUMENT_NAMES = {"after", "before", "first", "last", "offset", "skip", "orderBy"}
+
     def __init__(self, info, **options):
         self.root_info = info
         self.disable_abort_only = options.pop("disable_abort_only", False)
@@ -172,12 +174,15 @@ class QueryOptimizer(object):
                                         selection,
                                         selection_field_def,
                                         possible_type,
+                                        graphene_type,
                                     )
         return store
 
-    def _optimize_field(self, store, model, selection, field_def, parent_type):
+    def _optimize_field(
+        self, store, model, selection, field_def, parent_type, graphene_type
+    ):
         optimized_by_name = self._optimize_field_by_name(
-            store, model, selection, field_def
+            store, model, selection, field_def, parent_type, graphene_type
         )
         optimized_by_hints = self._optimize_field_by_hints(
             store, selection, field_def, parent_type
@@ -186,7 +191,9 @@ class QueryOptimizer(object):
         if not optimized:
             store.abort_only_optimization()
 
-    def _optimize_field_by_name(self, store, model, selection, field_def):
+    def _optimize_field_by_name(
+        self, store, model, selection, field_def, parent_type, graphene_type
+    ):
         name = self._get_name_from_resolver(field_def.resolve)
         if not name:
             return False
@@ -214,7 +221,13 @@ class QueryOptimizer(object):
             if isinstance(model_field, ManyToOneRel):
                 field_store.only(model_field.field.name)
 
-            related_queryset = model_field.related_model.objects.all()
+            related_queryset = self._build_related_queryset(
+                model_field,
+                selection,
+                field_def,
+                parent_type,
+                graphene_type,
+            )
             store.prefetch_related(name, field_store, related_queryset)
             return True
         if not model_field.is_relation:
@@ -224,6 +237,125 @@ class QueryOptimizer(object):
 
     def _get_optimization_hints(self, resolver):
         return getattr(resolver, "optimization_hints", None)
+
+    def _build_related_queryset(
+        self, model_field, selection, field_def, parent_type, graphene_type
+    ):
+        queryset = model_field.related_model.objects.all()
+        graphene_field = self._get_graphene_field(graphene_type, selection.name.value)
+        if not graphene_field:
+            return queryset
+
+        filterset_class = getattr(graphene_field, "filterset_class", None)
+        if not filterset_class:
+            return queryset
+
+        info = self._create_resolve_info(
+            selection.name.value,
+            (selection,),
+            self._get_type(field_def),
+            parent_type,
+        )
+
+        filter_kwargs = self._get_filter_kwargs(
+            selection, filterset_class, info, model_field
+        )
+        if not filter_kwargs:
+            return queryset
+
+        try:
+            filterset = filterset_class(
+                data=filter_kwargs,
+                queryset=queryset,
+                request=getattr(
+                    self.root_info.context, "request", self.root_info.context
+                ),
+            )
+            queryset = filterset.qs
+        except TypeError:
+            queryset = queryset.filter(**filter_kwargs)
+        except AttributeError:
+            queryset = queryset.filter(**filter_kwargs)
+        return queryset
+
+    def _get_filter_kwargs(self, selection, filterset_class, info, model_field):
+        if not selection.arguments:
+            return {}
+
+        try:
+            available_filters = filterset_class.get_filters()
+        except AttributeError:
+            available_filters = {}
+
+        if not available_filters:
+            try:
+                available_filters = filterset_class(
+                    data=None,
+                    queryset=model_field.related_model.objects.none(),
+                ).filters
+            except TypeError:
+                available_filters = {}
+
+        filter_kwargs = {}
+        for argument in selection.arguments:
+            argument_name = argument.name.value
+            if argument_name in self.CONNECTION_ARGUMENT_NAMES:
+                continue
+
+            candidates = [
+                self._convert_argument_name_to_filter(argument_name),
+                argument_name,
+                argument_name.replace("_", "__"),
+            ]
+
+            for candidate in candidates:
+                if candidate and candidate in available_filters:
+                    filter_kwargs[candidate] = self._get_value(info, argument.value)
+                    break
+
+        return filter_kwargs
+
+    def _convert_argument_name_to_filter(self, argument_name):
+        if not argument_name:
+            return argument_name
+
+        converted = []
+        previous = None
+        for char in argument_name:
+            if char == "_":
+                converted.append("__")
+            elif char.isupper():
+                if previous and previous not in {"_", "__"} and not previous.isupper():
+                    converted.append("_")
+                converted.append(char.lower())
+            else:
+                converted.append(char)
+            previous = char
+
+        return "".join(converted)
+
+    def _get_graphene_field(self, graphene_type, field_name):
+        if not graphene_type:
+            return None
+
+        meta = getattr(graphene_type, "_meta", None)
+        if not meta:
+            return None
+
+        fields_map = getattr(meta, "fields_map", None)
+        if isinstance(fields_map, dict) and field_name in fields_map:
+            return fields_map[field_name]
+
+        fields = getattr(meta, "fields", None)
+        if isinstance(fields, dict) and field_name in fields:
+            return fields[field_name]
+
+        if fields and not isinstance(fields, dict):
+            for field in fields:
+                if getattr(field, "name", None) == field_name:
+                    return field
+
+        return None
 
     def _get_value(self, info, value):
         if isinstance(value, VariableNode):

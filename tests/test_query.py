@@ -569,6 +569,37 @@ def test_should_check_reverse_relations_add_foreign_key():
 
 
 @pytest.mark.django_db
+def test_should_apply_django_filter_connection_field_arguments_to_prefetch():
+    info = create_resolve_info(
+        schema,
+        """
+        query {
+            items(name: "foo") {
+                filteredOtmItems(name: "bar") {
+                    edges {
+                        node {
+                            id
+                        }
+                    }
+                }
+            }
+        }
+        """,
+    )
+    qs = Item.objects.filter(name="foo")
+    items = gql_optimizer.query(qs, info)
+    optimized_items = qs.prefetch_related(
+        Prefetch(
+            "otm_items",
+            queryset=RelatedOneToManyItem.objects.filter(name="bar").only(
+                "id", "item_id"
+            ),
+        )
+    )
+    assert_query_equality(items, optimized_items)
+
+
+@pytest.mark.django_db
 def test_should_only_use_the_only_and_not_select_related():
     info = create_resolve_info(
         schema,
