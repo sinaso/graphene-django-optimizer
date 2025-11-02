@@ -600,6 +600,37 @@ def test_should_apply_django_filter_connection_field_arguments_to_prefetch():
 
 
 @pytest.mark.django_db
+def test_should_apply_django_filter_arguments_with_camel_case_field_name():
+    info = create_resolve_info(
+        schema,
+        """
+        query {
+            items(name: "foo") {
+                filteredOtmItems(isAttached: true) {
+                    edges {
+                        node {
+                            id
+                        }
+                    }
+                }
+            }
+        }
+        """,
+    )
+    qs = Item.objects.filter(name="foo")
+    items = gql_optimizer.query(qs, info)
+    optimized_items = qs.prefetch_related(
+        Prefetch(
+            "otm_items",
+            queryset=RelatedOneToManyItem.objects.filter(is_attached=True).only(
+                "id", "item_id"
+            ),
+        )
+    )
+    assert_query_equality(items, optimized_items)
+
+
+@pytest.mark.django_db
 def test_should_only_use_the_only_and_not_select_related():
     info = create_resolve_info(
         schema,

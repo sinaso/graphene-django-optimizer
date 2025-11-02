@@ -35,6 +35,7 @@ class RelatedItem(Item):
 class RelatedOneToManyItem(models.Model):
     name = models.CharField(max_length=100, blank=True)
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="otm_items")
+    is_attached = models.BooleanField(default=False)
 
 
 class ExtraDetailedItem(DetailedItem):

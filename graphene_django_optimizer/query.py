@@ -8,6 +8,7 @@ from graphene import InputObjectType
 from graphene.types.generic import GenericScalar
 from graphene.types.resolver import default_resolver
 from graphene_django import DjangoObjectType
+from graphene.utils.str_converters import to_snake_case
 from graphql import GraphQLResolveInfo, GraphQLSchema
 from graphql.language.ast import (
     FragmentSpreadNode,
@@ -342,17 +343,26 @@ class QueryOptimizer(object):
         if not meta:
             return None
 
+        candidates = [field_name]
+        converted_name = to_snake_case(field_name)
+        if converted_name and converted_name not in candidates:
+            candidates.append(converted_name)
+
         fields_map = getattr(meta, "fields_map", None)
-        if isinstance(fields_map, dict) and field_name in fields_map:
-            return fields_map[field_name]
+        if isinstance(fields_map, dict):
+            for candidate in candidates:
+                if candidate in fields_map:
+                    return fields_map[candidate]
 
         fields = getattr(meta, "fields", None)
-        if isinstance(fields, dict) and field_name in fields:
-            return fields[field_name]
+        if isinstance(fields, dict):
+            for candidate in candidates:
+                if candidate in fields:
+                    return fields[candidate]
 
         if fields and not isinstance(fields, dict):
             for field in fields:
-                if getattr(field, "name", None) == field_name:
+                if getattr(field, "name", None) in candidates:
                     return field
 
         return None

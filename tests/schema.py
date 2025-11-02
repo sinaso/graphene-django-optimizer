@@ -154,7 +154,7 @@ class OtherItemType(OptimizedDjangoObjectType):
 class RelatedOneToManyItemFilter(django_filters.FilterSet):
     class Meta:
         model = RelatedOneToManyItem
-        fields = {"name": ["exact"]}
+        fields = {"name": ["exact"], "is_attached": ["exact"]}
 
 
 class ItemType(BaseItemType):
